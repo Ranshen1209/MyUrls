@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
@@ -9,12 +10,23 @@ import (
 )
 
 var mockRedisOptions = &redis.Options{
-	Addr:     "localhost:6379",
+	Addr:     testRedisAddr(),
 	Password: "",
 	DB:       0,
 }
 
+func testRedisAddr() string {
+	if addr := os.Getenv("MYURLS_REDIS_CONN"); addr != "" {
+		return addr
+	}
+	return "localhost:6379"
+}
+
 func TestGetRedisClient(t *testing.T) {
+	originalClient := RedisClient
+	RedisClient = nil
+	defer func() { RedisClient = originalClient }()
+
 	client := GetRedisClient()
 	assert.Nil(t, client)
 

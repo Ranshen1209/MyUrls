@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -18,10 +19,20 @@ type LongToShortOptions struct {
 	expiration time.Duration
 }
 
+var ErrShortKeyExists = errors.New("short key already exists")
+
 // LongToShort creates a short URL from a long URL
 func LongToShort(ctx context.Context, options *LongToShortOptions) error {
 	rc := GetRedisClient()
-	return rc.SetEx(ctx, options.ShortKey, options.URL, options.expiration).Err()
+	ok, err := rc.SetNX(ctx, options.ShortKey, options.URL, options.expiration).Result()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrShortKeyExists
+	}
+
+	return nil
 }
 
 // Renew updates the expiration time of a short URL

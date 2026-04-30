@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +12,7 @@ import (
 const defaultTTL = time.Hour * 24 * 365 // 默认过期时间，1年
 const defaultRenewTime = time.Hour * 48 // 默认续命时间，2天
 const defaultShortKeyLength = 7         // 默认短链接长度，7位
+const maxCreateRequestBodyBytes = 1 << 20
 
 // ShortToLongHandler gets the long URL from a short URL
 func ShortToLongHandler() gin.HandlerFunc {
@@ -45,6 +48,14 @@ type LongToShortParams struct {
 func LongToShortHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		resp := Response{}
+		if !validateCreateToken(c) {
+			resp.Code = ResponseCodeUnauthorized
+			resp.Msg = "unauthorized"
+			c.JSON(401, resp)
+			return
+		}
+
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxCreateRequestBodyBytes)
 
 		// check parameters
 		req := LongToShortParams{}
@@ -57,10 +68,28 @@ func LongToShortHandler() gin.HandlerFunc {
 			return
 		}
 
+		if err := validateShortKey(req.ShortKey); err != nil {
+			resp.Code = ResponseCodeParamsCheckError
+			resp.Msg = "invalid short key"
+			logger.Warn("invalid short key: ", err.Error())
+
+			c.JSON(200, resp)
+			return
+		}
+
 		// 兼容以前的实现，这里如果是 base64 编码的字符串，进行解码
 		_longUrl, err := base64.StdEncoding.DecodeString(req.LongUrl)
 		if err == nil {
 			req.LongUrl = string(_longUrl)
+		}
+
+		if err := validateLongURL(req.LongUrl); err != nil {
+			resp.Code = ResponseCodeParamsCheckError
+			resp.Msg = "invalid URL"
+			logger.Warn("invalid URL: ", err.Error())
+
+			c.JSON(200, resp)
+			return
 		}
 
 		// generate short key
@@ -92,9 +121,15 @@ func LongToShortHandler() gin.HandlerFunc {
 			expiration: defaultTTL,
 		}
 		if err := LongToShort(c, options); err != nil {
-			resp.Code = ResponseCodeServerError
-			resp.Msg = "failed to create short URL"
-			logger.Warn("failed to create short URL: ", err.Error())
+			if errors.Is(err, ErrShortKeyExists) {
+				resp.Code = ResponseCodeParamsCheckError
+				resp.Msg = "short key already exists, please use another one or leave it empty to generate automatically"
+				logger.Info("short key already exists: ", req.ShortKey)
+			} else {
+				resp.Code = ResponseCodeServerError
+				resp.Msg = "failed to create short URL"
+				logger.Warn("failed to create short URL: ", err.Error())
+			}
 
 			c.JSON(200, resp)
 			return

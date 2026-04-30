@@ -3,32 +3,44 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 )
 
 var helpFlag bool
+var proxyMode bool
 
 var (
-	port          = "8080"
-	domain        = "localhost:8080"
-	proto         = "https"
-	redisAddr     = "localhost:6379"
-	redisPassword = ""
+	port             = "8080"
+	domain           = "localhost:8080"
+	proto            = "https"
+	redisAddr        = "localhost:6379"
+	redisPassword    = ""
+	createToken      = ""
+	proxyBind        = "127.0.0.1"
+	proxyPort        = "8081"
+	proxyClientToken = ""
+	proxyUpstreamURL = "http://localhost:8080/short"
 )
 
 func init() {
 	flag.BoolVar(&helpFlag, "h", false, "display help")
+	flag.BoolVar(&proxyMode, "proxy", false, "run short URL creation proxy")
 
 	flag.StringVar(&port, "port", port, "port to run the server on")
 	flag.StringVar(&domain, "domain", domain, "domain of the server")
 	flag.StringVar(&proto, "proto", proto, "protocol of the server")
 	flag.StringVar(&redisAddr, "conn", redisAddr, "address of the redis server")
 	flag.StringVar(&redisPassword, "password", redisPassword, "password of the redis server")
+	flag.StringVar(&createToken, "create-token", createToken, "token required to create short URLs")
+	flag.StringVar(&proxyBind, "proxy-bind", proxyBind, "bind address for short URL creation proxy")
+	flag.StringVar(&proxyPort, "proxy-port", proxyPort, "port to run the short URL creation proxy on")
+	flag.StringVar(&proxyClientToken, "proxy-client-token", proxyClientToken, "token required to call the short URL creation proxy")
+	flag.StringVar(&proxyUpstreamURL, "proxy-upstream", proxyUpstreamURL, "upstream MyUrls short endpoint for proxy mode")
 }
 
 func main() {
@@ -42,6 +54,11 @@ func main() {
 	parseEnvirons()
 
 	InitLogger()
+
+	if proxyMode {
+		runProxy()
+		return
+	}
 
 	// init and check redis
 	initRedisClient(&redis.Options{
@@ -84,6 +101,21 @@ func parseEnvirons() {
 	if p := os.Getenv("MYURLS_REDIS_PASSWORD"); p != "" {
 		redisPassword = p
 	}
+	if t := os.Getenv("MYURLS_CREATE_TOKEN"); t != "" {
+		createToken = t
+	}
+	if b := os.Getenv("MYURLS_PROXY_BIND"); b != "" {
+		proxyBind = b
+	}
+	if p := os.Getenv("MYURLS_PROXY_PORT"); p != "" {
+		proxyPort = p
+	}
+	if t := os.Getenv("MYURLS_PROXY_CLIENT_TOKEN"); t != "" {
+		proxyClientToken = t
+	}
+	if u := os.Getenv("MYURLS_PROXY_UPSTREAM"); u != "" {
+		proxyUpstreamURL = u
+	}
 }
 
 func run() {
@@ -107,6 +139,17 @@ func run() {
 	router.POST("/short", LongToShortHandler())
 	router.GET("/:shortKey", ShortToLongHandler())
 
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	logger.Infof("server running on :%s", port)
-	router.Run(fmt.Sprintf(":%s", port))
+	if err := server.ListenAndServe(); err != nil {
+		logger.Fatalln("server failed: ", err)
+	}
 }

@@ -5,6 +5,8 @@ services:
     container_name: myurls
     restart: always
     env_file: .env
+    environment:
+      MYURLS_CREATE_TOKEN: ${MYURLS_CREATE_TOKEN}
     ports:
       - "${MYURLS_PORT}:${MYURLS_PORT}"
     volumes:
@@ -12,6 +14,23 @@ services:
     depends_on:
       - myurls-redis
     entrypoint: ["/app/myurls", "-domain", "${MYURLS_DOMAIN}", "-conn", myurls-redis:6379]
+
+  myurls-proxy:
+    build: .
+    container_name: myurls-proxy
+    restart: always
+    env_file: .env
+    environment:
+      MYURLS_CREATE_TOKEN: ${MYURLS_CREATE_TOKEN}
+      MYURLS_PROXY_BIND: ${MYURLS_PROXY_BIND:-0.0.0.0}
+      MYURLS_PROXY_PORT: ${MYURLS_PROXY_PORT:-8081}
+      MYURLS_PROXY_CLIENT_TOKEN: ${MYURLS_PROXY_CLIENT_TOKEN}
+      MYURLS_PROXY_UPSTREAM: ${MYURLS_PROXY_UPSTREAM:-http://myurls:8080/short}
+    expose:
+      - "${MYURLS_PROXY_PORT:-8081}"
+    depends_on:
+      - myurls
+    entrypoint: ["/app/myurls", "-proxy"]
 
   myurls-redis:
     image: "redis:7"
